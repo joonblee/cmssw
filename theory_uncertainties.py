@@ -90,6 +90,10 @@ def weight_inventory(metadata):
         def walk(node, group=None):
             if node.tag == "weightgroup":
                 group = dict(node.attrib)
+                # Keep the central entry of a MG5 dynamic-scale grid out of
+                # the PDF ensemble even when its group has the PDF set name.
+                if any("dyn_scale" in {k.lower() for k in w.attrib} for w in node.findall("weight")):
+                    group["_dynamic_grid"] = "true"
             if node.tag == "weight" and "id" in node.attrib:
                 wid = node.attrib["id"]
                 value = {"description": " ".join("".join(node.itertext()).split()),
@@ -113,8 +117,12 @@ def weight_inventory(metadata):
 
 
 def number(item, aliases):
-    text = item.get("description", "") + " " + " ".join(
-        k + "=" + str(v) for k, v in item.get("attributes", {}).items())
+    # An XML member ID takes precedence over the set ID in the description.
+    attrs = {k.lower(): v for k, v in item.get("attributes", {}).items()}
+    for alias in aliases:
+        if alias.lower() in attrs:
+            return float(attrs[alias.lower()])
+    text = item.get("description", "")
     for alias in aliases:
         match = re.search(r"(?<![A-Za-z0-9])" + alias + r"\s*=\s*([0-9.eE+\-]+)", text, re.I)
         if match:
@@ -155,6 +163,10 @@ def discover_groups(inventory, lhapdf=None, pdf_set=None):
     for item in inventory:
         if not item["name"]:
             continue
+        attrs = {key.lower() for key in item.get("attributes", {})}
+        if item["source"] == "lhe" and (attrs.intersection({"dyn_scale", "alpsfact"}) or
+                re.search(r"\b(?:dyn_scale(?:_choice)?|alpsfact)\s*=", item.get("description", ""), re.I)):
+            continue
         mur = number(item, ["muR", "renscfact"])
         muf = number(item, ["muF", "facscfact"])
         pdfid = number(item, ["lhapdf", "pdf", "pdfset"])
@@ -175,7 +187,8 @@ def discover_groups(inventory, lhapdf=None, pdf_set=None):
                 else:
                     candidate[point] = item["name"]
         # PDF weights with varying ME scales must not enter the PDF ensemble.
-        if pdfid is not None and mur in (None, 1.0) and muf in (None, 1.0):
+        if (pdfid is not None and mur in (None, 1.0) and muf in (None, 1.0)
+                and not item.get("group", {}).get("_dynamic_grid")):
             if lhapdf is not None:
                 try:
                     setname, member = lookup_pdf(lhapdf, int(pdfid), pdf_cache)

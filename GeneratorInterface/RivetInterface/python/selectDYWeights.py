@@ -23,25 +23,39 @@ def select_weights(path):
             raise ValueError("Ambiguous LHE definition for " + str(key))
         table[key] = wid
 
-    def visit(node, group=""):
-        if node.tag == "weightgroup":
-            group = node.get("name", node.get("type", "")).strip()
-        if node.tag == "weight":
-            wid = node.attrib["id"]
-            text = " ".join(node.itertext()) + " " + " ".join(k+"="+v for k,v in node.attrib.items())
-            r = number(text, "muR|renscfact")
-            f = number(text, "muF|facscfact")
-            pdf = number(text, "lhapdf|pdf|pdfset")
-            point = (r,f)
-            if group.lower() in ("central scale variation", "scale variation", "scale_variation", "scale_variations"):
-                if point in POINTS and pdf in (None,325300):
-                    record(scales, point, wid)
-            elif group == SET and r in (None,1.) and f in (None,1.):
+    # MG5 may give the scale grid and the PDF ensemble the same group
+    # name. Classify direct children separately, even for nested groups.
+    for group in root.iter("weightgroup"):
+        name = group.get("name", group.get("type", "")).strip()
+        scale_group = name.lower() in ("central scale variation", "scale variation",
+                                      "scale_variation", "scale_variations")
+        if not scale_group and name != SET:
+            continue
+        rows = []
+        for node in group.findall("weight"):
+            attrs = {k.lower(): v for k, v in node.attrib.items()}
+            text = " ".join(node.itertext())
+            if "dyn_scale" in attrs or "alpsfact" in attrs or re.search(
+                    r"\b(?:dyn_scale(?:_choice)?|alpsfact)\s*=", text, re.I):
+                continue
+
+            def field(keys):
+                # PDF=325300 in the description denotes the base set even
+                # when the XML PDF attribute identifies an individual member.
+                for key in keys.split("|"):
+                    if key.lower() in attrs:
+                        return float(attrs[key.lower()])
+                return number(text, keys)
+
+            rows.append((node.attrib["id"], (field("muR|renscfact"), field("muF|facscfact")),
+                         field("lhapdf|pdf|pdfset")))
+        has_members = any(pdf is not None and 325301 <= pdf <= 325402 for _, _, pdf in rows)
+        for wid, point, pdf in rows:
+            if point in POINTS and pdf in (None, 325300):
+                record(scales, point, wid)
+            elif name == SET and has_members and all(x in (None, 1.) for x in point):
                 if pdf is not None and pdf.is_integer() and 325300 <= pdf <= 325402:
                     record(members, int(pdf), wid)
-        for child in node:
-            visit(child, group)
-    visit(root)
     missing = sorted(set(range(325301,325403)) - members.keys())
     if missing or scales.keys() != POINTS:
         raise ValueError("Incomplete selection: scale points %s, missing PDF/alpha_s IDs %s. Inspect initrwgt." %
