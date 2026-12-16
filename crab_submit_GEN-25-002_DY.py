@@ -339,20 +339,34 @@ if __name__ == '__main__':
     config.JobType.pyCfgParams = list(base_params)
     if dataset.startswith('/DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7/'):
       config.JobType.pyCfgParams.append('herwigMLM=True')
-    reference = os.path.join('tmp', request_name + '.weights.json')
-    if not os.path.isfile(reference):
-      if request_name == 'DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7_UL16':
-        reference = 'tmp/herwig.weights.json'
-    if not os.path.isfile(reference):
-      print('SKIP', request_name, 'missing matching LHE metadata:', reference)
-      continue
-    from GeneratorInterface.RivetInterface.selectDYWeights import select_weights
-    try:
-      select_weights(reference)
-    except (ValueError, KeyError, SyntaxError) as error:
-      print('SKIP', request_name, error)
-      continue
-    config.JobType.pyCfgParams.append('weightSource=' + os.path.abspath(reference))
+    if request_name.endswith(("sherpa_Summer16", "_matchbox_herwig7_UL18")):
+      mode = "sherpa" if "sherpa" in request_name else "nominal"
+      if os.environ.get("DY_INCLUDE_GEN") != "1":
+        print("SKIP", request_name, "set DY_INCLUDE_GEN=1 after GEN validation")
+        continue
+      config.JobType.pyCfgParams.append("dyMode=" + mode)
+    else:
+      reference = os.path.join('tmp', request_name + '.weights.json')
+      if not os.path.isfile(reference):
+        if request_name == 'DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7_UL16':
+          reference = 'tmp/herwig.weights.json'
+      if not os.path.isfile(reference):
+        # Only reuse local smoke-test metadata for an exact dataset match.
+        from pathlib import Path
+        for marker in Path("tmp/dy_tests").glob("*/dataset.txt"):
+          if marker.read_text().strip() == dataset:
+            reference = str(marker.with_name("reference.weights.json"))
+            break
+      if not os.path.isfile(reference):
+        print('SKIP', request_name, 'missing matching LHE metadata:', reference)
+        continue
+      from GeneratorInterface.RivetInterface.selectDYWeights import select_weights
+      try:
+        select_weights(reference)
+      except (ValueError, KeyError, SyntaxError) as error:
+        print('SKIP', request_name, error)
+        continue
+      config.JobType.pyCfgParams.append('weightSource=' + os.path.abspath(reference))
     config.General.requestName = request_name
     config.Data.outputDatasetTag = config.General.workArea + '___' + request_name + '___' + RunDate
     config.Data.inputDataset = dataset

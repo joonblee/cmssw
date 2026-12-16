@@ -2,7 +2,7 @@
 """Build theory bands from a merged Rivet YODA file and CRAB weight metadata.
 
 Run in the CMSSW/Rivet environment, with the YODA and LHAPDF Python bindings.
-No weights are guessed from their vector positions or numerical LHE IDs.
+Use --dy for header-based DY selection. --sherpa-candidate assumes an unverified GEN order.
 """
 
 import argparse
@@ -316,10 +316,11 @@ def same_binning(left, right):
         for p, q in zip(left, right))
 
 
-def calculate_histogram(streams, groups, lhapdf=None):
+def calculate_histogram(streams, groups, lhapdf=None, *, path="", skipped_bins=None):
     central = streams[""]
     required = {name for group in groups.values() for name in group["weights"]}
     required.update(group.get("central", "") for group in groups.values())
+    required.add("")
     for name in required:
         if name not in streams:
             raise ValueError("Missing histogram weight stream: " + name)
@@ -328,12 +329,24 @@ def calculate_histogram(streams, groups, lhapdf=None):
     result = []
     for i, point in enumerate(central):
         c = point["y"]
+        invalid = [w for w in sorted(required) if not math.isfinite(streams[w][i]["y"])]
+        if invalid:
+            reason = None
+            if len(invalid) == len(required) and all(math.isnan(streams[w][i]["y"]) for w in invalid):
+                reason = "all streams NaN"
+            elif (path.startswith("/MC_") and "_pmratio_" in path and math.isnan(c)
+                  and all(math.isnan(streams[w][i]["y"]) for w in invalid)):
+                reason = "undefined nominal MC pmratio"
+            if skipped_bins is None or reason is None:
+                raise ValueError("Non-finite central or variation value in bin %d of %s: %s" %
+                                 (i, path, [w or "nominal" for w in invalid]))
+            skipped_bins.append(dict(path=path, bin=i, x=point["x"], xerr=point["xerr"],
+                                     reason=reason, invalid_count=len(invalid)))
+            continue
         components = {}
         pdf_centres = {}
         for key, group in groups.items():
             values = [streams[name][i]["y"] for name in group["weights"]]
-            if not all(math.isfinite(v) for v in values + [c]):
-                raise ValueError("Non-finite central or variation value in bin " + str(i))
             method = group["method"]
             if method == "envelope":
                 error = envelope(c, values)
@@ -364,14 +377,15 @@ def calculate_histogram(streams, groups, lhapdf=None):
         if len(pdfkeys) > 1:
             raise ValueError("Multiple PDF ensembles: select one with --pdf-set or a manifest before combining")
         total = [math.sqrt(sum(err[j] ** 2 for err in components.values())) for j in (0, 1)]
-        result.append(dict(point, components=components, theory=total, pdf_centres=pdf_centres))
+        result.append(dict(point, bin=i, components=components, theory=total, pdf_centres=pdf_centres))
     return result
 
 
-def write_results(prefix, histograms, groups, report, skipped, include_stat, yoda):
+def write_results(prefix, histograms, groups, report, skipped, include_stat, yoda, skipped_bins=None):
     path = Path(prefix)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {"groups": groups, "availability": report, "skipped_objects": skipped,
+              "skipped_bins": skipped_bins or [],
               "combination": "quadrature; independent-component convention, not a confidence interval",
               "statistical_errors_in_band": include_stat, "histograms": histograms}
     Path(str(path) + ".json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
@@ -381,7 +395,7 @@ def write_results(prefix, histograms, groups, report, skipped, include_stat, yod
         for name, points in histograms.items():
             for i, point in enumerate(points):
                 for component, error in dict(point["components"], theory=point["theory"], stat=point["stat"]).items():
-                    out.writerow([name, i, point["x"], point["y"], component, *error])
+                    out.writerow([name, point.get("bin", i), point["x"], point["y"], component, *error])
     bands = []
     for name, points in histograms.items():
         band = yoda.Scatter2D()
@@ -402,7 +416,11 @@ def main(argv=None):
     parser.add_argument("input", nargs="?", help="Merged YODA output for ONE sample")
     parser.add_argument("--metadata", nargs="+", required=True, help="All job metadata files belonging to this sample")
     parser.add_argument("--pdf-set", help="Select one LHAPDF set; also declares nominal matches member 0 if that weight is absent")
-    parser.add_argument("--groups", help="Explicit JSON group manifest (replaces automatic groups)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dy", action="store_true", help="Select DY scale, one Hessian PDF and alpha_s from initrwgt")
+    mode.add_argument("--sherpa-candidate", action="store_true",
+                      help="Diagnostic only: assume Summer16 GEN 4 central, 5-104 replicas, 105-106 alpha_s")
+    mode.add_argument("--groups", help="Explicit JSON group manifest (replaces automatic groups)")
     parser.add_argument("--list", action="store_true", help="Inspect weights and proposed groups without reading YODA")
     parser.add_argument("--output", default="theory", help="Output prefix for JSON, CSV and YODA bands")
     parser.add_argument("--include-stat", action="store_true", help="Include nominal MC statistical errors in plotted band")
@@ -418,10 +436,27 @@ def main(argv=None):
             import lhapdf
         except ImportError:
             lhapdf = None
-        groups, report = discover_groups(inventory, lhapdf, args.pdf_set)
-        if args.groups:
+        dy_mode = args.dy or args.sherpa_candidate
+        if dy_mode:
+            if args.pdf_set:
+                raise ValueError("DY modes select their own PDF family")
+            try:
+                from GeneratorInterface.RivetInterface.selectDYWeights import dy_groups
+            except ImportError:
+                from GeneratorInterface.RivetInterface.python.selectDYWeights import dy_groups
+            groups = dy_groups(metadata, args.sherpa_candidate)
+            report = (["DIAGNOSTIC ONLY: unverified Sherpa GEN order, no scale variations"]
+                      if args.sherpa_candidate else ["DY: six scales, 100 symmetric Hessian members, alpha_s pair"])
+        elif args.groups:
             groups = json.loads(Path(args.groups).read_text())
             report = ["Explicit user-supplied group manifest; check prescriptions against production metadata"]
+        else:
+            groups, report = discover_groups(inventory, lhapdf, args.pdf_set)
+        if dy_mode:
+            validate_groups(groups, inventory)
+            manifest = Path(args.output + ".groups.json")
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(json.dumps(groups, indent=2) + "\n")
         for key, group in groups.items():
             if group["method"] == "lhapdf":
                 group["alphas_rescale"] = group.get("alphas_rescale", 1.0) * args.alphas_rescale
@@ -447,6 +482,7 @@ def main(argv=None):
         objects = yoda.read(args.input)
         streams = {}
         skipped = []
+        skipped_bins = []
         for name, obj in objects.items():
             if name.startswith(("/RAW/", "/REF/")) or "/TMP/" in name or name.startswith("/_"):
                 continue
@@ -463,10 +499,18 @@ def main(argv=None):
             if "" not in weights:
                 skipped.append({"path": name, "reason": "No nominal stream"})
                 continue
-            results[name] = calculate_histogram(weights, groups, lhapdf)
+            points = calculate_histogram(weights, groups, lhapdf, path=name,
+                                         skipped_bins=skipped_bins if dy_mode else None)
+            if points:
+                results[name] = points
+            else:
+                skipped.append({"path": name, "reason": "No defined bins"})
         if not results:
             raise ValueError("No supported finalised histograms found")
-        write_results(args.output, results, groups, report, skipped, args.include_stat, yoda)
+        if skipped_bins:
+            print("Skipped %d undefined bins; see skipped_bins in the JSON report" % len(skipped_bins),
+                  file=sys.stderr)
+        write_results(args.output, results, groups, report, skipped, args.include_stat, yoda, skipped_bins)
         print("Calculated %d histograms; components: %s" % (len(results), ", ".join(groups)))
         for message in report:
             print("Availability: " + message, file=sys.stderr)
