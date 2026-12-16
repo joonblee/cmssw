@@ -85,21 +85,8 @@ void RivetAnalyzer::beginJob() {
   }
 }
 
-void RivetAnalyzer::beginRun(const edm::Run& iRun, const edm::EventSetup& iSetup) {
-  _runHeaders.clear();
-  for (const auto& token : _lheRunTokens) {
-    std::vector<std::pair<std::string, std::string>> headers;
-    auto handle = iRun.getHandle(token);
-    if (handle.isValid()) {
-      for (auto it = handle->headers_begin(); it != handle->headers_end(); ++it) {
-        std::string text;
-        for (const auto& line : it->lines()) text += line + "\n";
-        // Other headers can be very large; only reweighting definitions are needed.
-        if (text.find("<weight") != std::string::npos) headers.emplace_back(it->tag(), text);
-      }
-    }
-    _runHeaders.push_back(headers);
-  }
+void RivetAnalyzer::beginRun(const edm::Run&, const edm::EventSetup&) {
+  _runHasEvents = false;
 }
 
 void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSetup) {
@@ -136,7 +123,6 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
     _hasLHEWeights = hasLHE;
     if (hasLHE) {
       _selectedLHELabel = _lheLabels[lheSource].encode();
-      _metadataHeaders = _runHeaders[lheSource];
       for (const auto& weight : lhe->weights()) {
         _lheWeightIds.push_back(weight.id);
         _lheWeightNames.push_back("LHE_" + rivetweights::cleanName(weight.id));
@@ -152,8 +138,7 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
   } else {
     if (originalNames != _generatorOriginalNames || hasLHE != _hasLHEWeights)
       throw cms::Exception("RivetWeights") << "Weight layout changed between events; split incompatible inputs";
-    if (hasLHE && (_metadataHeaders != _runHeaders[lheSource] ||
-                   _selectedLHELabel != _lheLabels[lheSource].encode()))
+    if (hasLHE && _selectedLHELabel != _lheLabels[lheSource].encode())
       throw cms::Exception("RivetWeights") << "LHE definitions changed between runs; split incompatible inputs";
   }
 
@@ -197,10 +182,38 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
 
   //run the analysis
   _analysisHandler->analyze(const_cast<GenEvent&>(*genEvent));
+  _runHasEvents = true;
 }
 
 void RivetAnalyzer::endRun(const edm::Run& iRun, const edm::EventSetup& iSetup) {
-  // A CRAB input file can contain several runs: finalise only once in endJob.
+  // LHERunInfoProduct can be an end-run product in persisted MiniAOD.
+  // Only read definitions after the run is complete, for the LHE source
+  // actually used by the events. Finalise once in endJob.
+  if (!_runHasEvents || !_hasLHEWeights) return;
+
+  std::vector<std::pair<std::string, std::string>> headers;
+  for (size_t i = 0; i < _lheRunTokens.size(); ++i) {
+    if (_lheLabels[i].encode() != _selectedLHELabel) continue;
+
+    auto handle = iRun.getHandle(_lheRunTokens[i]);
+    if (handle.isValid()) {
+      for (auto it = handle->headers_begin(); it != handle->headers_end(); ++it) {
+        std::string text;
+        for (const auto& line : it->lines()) text += line + "\n";
+        if (text.find("<weight") != std::string::npos)
+          headers.emplace_back(it->tag(), text);
+      }
+    }
+    break;
+  }
+
+  if (!_metadataHeadersInitialized) {
+    _metadataHeaders = std::move(headers);
+    _metadataHeadersInitialized = true;
+  } else if (_metadataHeaders != headers) {
+    throw cms::Exception("RivetWeights")
+        << "LHE definitions changed between runs; split incompatible inputs";
+  }
 }
 
 void RivetAnalyzer::endJob() {

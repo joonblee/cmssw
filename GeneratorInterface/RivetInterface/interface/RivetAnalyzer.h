@@ -50,7 +50,8 @@ private:
   std::vector<edm::InputTag> _lheLabels;
   std::vector<edm::EDGetTokenT<LHEEventProduct>> _lheEventTokens;
   std::vector<edm::EDGetTokenT<LHERunInfoProduct>> _lheRunTokens;
-  std::vector<std::vector<std::pair<std::string, std::string>>> _runHeaders;
+  bool _runHasEvents = false;
+  bool _metadataHeadersInitialized = false;
   std::vector<std::pair<std::string, std::string>> _metadataHeaders;
   std::vector<std::string> _lheWeightIds;
   std::vector<std::string> _generatorWeightNames;
