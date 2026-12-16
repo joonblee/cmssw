@@ -1,3 +1,4 @@
+#include "FWCore/Utilities/interface/Exception.h"
 #include "FWCore/Framework/interface/Frameworkfwd.h"
 #include "FWCore/Framework/interface/stream/EDProducer.h"
 
@@ -42,6 +43,7 @@ private:
   edm::EDGetTokenT<GenRunInfoProduct> genRunInfoToken_;
   edm::ESGetToken<HepPDT::ParticleDataTable, PDTRecord> pTable_;
 
+  const bool nominalGenOnly_;
   const double cmEnergy_;
   HepMC3::GenCrossSectionPtr xsec_;
 
@@ -58,7 +60,8 @@ private:
 
 GenParticles2HepMCConverter::GenParticles2HepMCConverter(const edm::ParameterSet& pset)
     // dummy value to set incident proton pz for particle gun samples
-    : cmEnergy_(pset.getUntrackedParameter<double>("cmEnergy", 13000)) {
+    : nominalGenOnly_(pset.getUntrackedParameter<bool>("nominalGenOnly", false)),
+      cmEnergy_(pset.getUntrackedParameter<double>("cmEnergy", 13000)) {
   genParticlesToken_ = consumes<reco::CandidateView>(pset.getParameter<edm::InputTag>("genParticles"));
   genEventInfoToken_ = consumes<GenEventInfoProduct>(pset.getParameter<edm::InputTag>("genEventInfo"));
   genRunInfoToken_ = consumes<GenRunInfoProduct, edm::InRun>(pset.getParameter<edm::InputTag>("genEventInfo"));
@@ -97,7 +100,14 @@ void GenParticles2HepMCConverter::produce(edm::Event& event, const edm::EventSet
   hepmc_event.add_attribute("alphaQCD", std::make_shared<HepMC3::DoubleAttribute>(genEventInfoHandle->alphaQCD()));
   hepmc_event.add_attribute("alphaQED", std::make_shared<HepMC3::DoubleAttribute>(genEventInfoHandle->alphaQED()));
 
-  hepmc_event.weights() = genEventInfoHandle->weights();
+  // Avoid serialising variable-length MG5 metadata as HepMC variations.
+  if (nominalGenOnly_) {
+    if (genEventInfoHandle->weights().empty())
+      throw cms::Exception("RivetWeights") << "Missing nominal generator weight";
+    hepmc_event.weights().assign(1, genEventInfoHandle->weights().front());
+  } else {
+    hepmc_event.weights() = genEventInfoHandle->weights();
+  }
   // add dummy weight if necessary
   if (hepmc_event.weights().size() == 0) {
     hepmc_event.weights().push_back(1.);

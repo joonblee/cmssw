@@ -35,6 +35,7 @@ RivetAnalyzer::RivetAnalyzer(const edm::ParameterSet& pset)
   _hepmcCollection = consumes<HepMC3Product>(pset.getParameter<edm::InputTag>("HepMCCollection"));
   _genLumiInfoToken = consumes<GenLumiInfoHeader, edm::InLumi>(pset.getParameter<edm::InputTag>("genLumiInfo"));
 
+  _nominalGenOnly = pset.getUntrackedParameter<bool>("nominalGenOnly", false);
   _useLHEweights = pset.getParameter<bool>("useLHEweights");
   _weightMetadataFile = pset.getParameter<std::string>("WeightMetadataFile");
   _allowMissingLHEWeights = pset.getParameter<bool>("allowMissingLHEWeights");
@@ -107,8 +108,14 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
     throw cms::Exception("RivetWeights") << "No LHE variation weights found in configured products";
 
   std::vector<std::string> originalNames;
-  auto genLumiInfo = iEvent.getLuminosityBlock().getHandle(_genLumiInfoToken);
-  if (genLumiInfo.isValid()) originalNames = genLumiInfo->weightNames();
+  if (_nominalGenOnly) {
+    if (genEvent->weights().size() != 1 || !hasLHE)
+      throw cms::Exception("RivetWeights") << "Expected one nominal GEN weight and non-empty LHE variations";
+    originalNames.emplace_back("nominal");
+  } else {
+    auto genLumiInfo = iEvent.getLuminosityBlock().getHandle(_genLumiInfoToken);
+    if (genLumiInfo.isValid()) originalNames = genLumiInfo->weightNames();
+  }
   if (!originalNames.empty() && originalNames.size() != genEvent->weights().size())
     throw cms::Exception("RivetWeights") << "Generator weight names and values have different sizes";
   if (originalNames.empty()) originalNames.resize(genEvent->weights().size());
@@ -229,6 +236,7 @@ void RivetAnalyzer::endJob() {
     std::ofstream out(_weightMetadataFile);
     if (!out) throw cms::Exception("RivetWeights") << "Cannot write " << _weightMetadataFile;
     out << "{\n  \"schema_version\": 1,\n  \"use_lhe_weights\": " << (_useLHEweights ? "true" : "false")
+        << ",\n  \"nominal_gen_only\": " << (_nominalGenOnly ? "true" : "false")
         << ",\n  \"has_lhe_weights\": " << (_hasLHEWeights ? "true" : "false")
         << ",\n  \"preserve_variation_rate\": " << (_preserveVariationRate ? "true" : "false")
         << ",\n  \"lhe_collection\": " << rivetweights::jsonString(_selectedLHELabel)

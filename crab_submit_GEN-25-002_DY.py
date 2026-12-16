@@ -32,7 +32,7 @@ if __name__ == '__main__':
   ### MC ###
   config.Data.splitting = 'FileBased'
   config.Data.unitsPerJob = 1
-  config.JobType.pyCfgParams = ['yodafile=output.yoda', 'maxEvents=-1']
+  base_params = ['yodafile=output.yoda', 'maxEvents=-1']
   config.JobType.outputFiles = ['output.yoda', 'output.weights.json']
 
   #   ### 2016
@@ -337,6 +337,9 @@ if __name__ == '__main__':
       ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_Autumn18', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIIAutumn18MiniAOD-NoPUEcalAging2023_102X_upgrade2018_realistic_v15-v1/MINIAODSIM'),
       ('DYToLL_NLO_5FS_TuneCH3_13TeV_matchbox_herwig7_UL18', '/DYToLL_NLO_5FS_TuneCH3_13TeV_matchbox_herwig7/RunIISummer20UL18MiniAODv2-106X_upgrade2018_realistic_v16_L1v1_ext1-v2/MINIAODSIM'),
   ):
+    config.JobType.pyCfgParams = list(base_params)
+    if dataset.startswith('/DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7/'):
+      config.JobType.pyCfgParams.append('herwigMLM=True')
     config.General.requestName = request_name
     config.Data.outputDatasetTag = config.General.workArea + '___' + request_name + '___' + RunDate
     config.Data.inputDataset = dataset

@@ -9,6 +9,8 @@ options.register('runOnly', '', VarParsing.VarParsing.multiplicity.singleton,Var
 options.register('yodafile', 'output.yoda', VarParsing.VarParsing.multiplicity.singleton,VarParsing.VarParsing.varType.string, "Name of yoda output file")
 options.register('weightMetadata', 'output.weights.json', VarParsing.VarParsing.multiplicity.singleton, VarParsing.VarParsing.varType.string, "Generator/LHE weight definitions for uncertainty post-processing")
 options.register('lheCollection', 'externalLHEProducer', VarParsing.VarParsing.multiplicity.singleton, VarParsing.VarParsing.varType.string, "Primary LHE product label (source is also tried)")
+options.register('herwigMLM', False, VarParsing.VarParsing.multiplicity.singleton,
+                 VarParsing.VarParsing.varType.bool, "Use GEN nominal plus LHE variations for MG MLM + Herwig7")
 options.setDefault('maxEvents', 100)
 if(hasattr(sys, "argv")):
     options.parseArguments()
@@ -44,6 +46,12 @@ process.rivetAnalyzer.useLHEweights = cms.bool(True)
 process.rivetAnalyzer.skipMultiWeights = cms.bool(False)
 process.rivetAnalyzer.LHECollection = cms.InputTag(options.lheCollection)
 process.rivetAnalyzer.WeightMetadataFile = cms.string(options.weightMetadata)
+
+if options.herwigMLM:
+    # The GEN vector also contains event-dependent MG5 clustering tags.
+    process.generator.nominalGenOnly = cms.untracked.bool(True)
+    process.rivetAnalyzer.nominalGenOnly = cms.untracked.bool(True)
+    process.rivetAnalyzer.allowMissingLHEWeights = cms.bool(False)
 
 if options.runOnly:
     process.rivetAnalyzer.AnalysisNames = cms.vstring(options.runOnly)
@@ -85,6 +93,4 @@ process.p = cms.Path(process.mergedGenParticles*process.generator*process.rivetA
 
 
 
-process.source.fileNames = [
-#'file:./DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos.root',
-]
+process.source.fileNames = cms.untracked.vstring(*options.files)

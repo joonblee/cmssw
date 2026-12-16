@@ -39,6 +39,7 @@ public:
 private:
   edm::EDGetTokenT<edm::HepMC3Product> _hepmcCollection;
   bool _useLHEweights;
+  bool _nominalGenOnly;
   double _weightCap;
   double _NLOSmearing;
   bool _setIgnoreBeams;
