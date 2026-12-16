@@ -19,7 +19,8 @@ config.JobType.psetName = './rivet_GEN-25-002_DY_cfg.py'
 config.Data.inputDataset = ''
 config.Data.inputDBS = 'global'
 config.Data.splitting = 'FileBased'
-config.Data.unitsPerJob = 10
+config.Data.unitsPerJob = 5
+config.JobType.maxMemoryMB = 2500
 config.Data.publication = False
 config.Data.outputDatasetTag = ''
 
@@ -30,8 +31,6 @@ if __name__ == '__main__':
   from CRABAPI.RawCommand import crabCommand
 
   ### MC ###
-  config.Data.splitting = 'FileBased'
-  config.Data.unitsPerJob = 1
   base_params = ['yodafile=output.yoda', 'maxEvents=-1']
   config.JobType.outputFiles = ['output.yoda', 'output.weights.json']
 
