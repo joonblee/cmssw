@@ -1,3 +1,6 @@
+#include <dlfcn.h>
+#include <algorithm>
+#include <filesystem>
 #include "GeneratorInterface/RivetInterface/interface/RivetAnalyzer.h"
 #include "GeneratorInterface/RivetInterface/interface/WeightUtils.h"
 
@@ -36,6 +39,12 @@ RivetAnalyzer::RivetAnalyzer(const edm::ParameterSet& pset)
   _genLumiInfoToken = consumes<GenLumiInfoHeader, edm::InLumi>(pset.getParameter<edm::InputTag>("genLumiInfo"));
 
   _nominalGenOnly = pset.getUntrackedParameter<bool>("nominalGenOnly", false);
+  const auto ids = pset.getUntrackedParameter<std::vector<std::string>>("keepLHE", std::vector<std::string>{});
+  _keepLHE.insert(ids.begin(), ids.end());
+  _expectedHeader = pset.getUntrackedParameter<std::string>("expectedHeader", "");
+  _requireAnalyses = pset.getUntrackedParameter<bool>("requireAnalyses", false);
+  if (!_keepLHE.empty() && (!_nominalGenOnly || _expectedHeader.empty() || ids.size() != _keepLHE.size()))
+    throw cms::Exception("RivetWeights") << "Invalid selected LHE configuration";
   _useLHEweights = pset.getParameter<bool>("useLHEweights");
   _weightMetadataFile = pset.getParameter<std::string>("WeightMetadataFile");
   _allowMissingLHEWeights = pset.getParameter<bool>("allowMissingLHEWeights");
@@ -65,6 +74,31 @@ RivetAnalyzer::RivetAnalyzer(const edm::ParameterSet& pset)
 RivetAnalyzer::~RivetAnalyzer() {}
 
 void RivetAnalyzer::beginJob() {
+  if (_requireAnalyses) {
+    // Set paths in the worker process as well as in the interactive shell.
+    const char* data = std::getenv("RIVET_DATA_PATH");
+    if (!data) throw cms::Exception("RivetPlugins") << "Missing RIVET_DATA_PATH";
+    const std::string share = std::string(data).substr(0, std::string(data).find(':'));
+    const auto lib = std::filesystem::path(share).parent_path().parent_path() / "lib" / "Rivet";
+    auto prepend = [](const char* key, std::string path) {
+      const char* old = std::getenv(key);
+      if (old && *old) path += std::string(":") + old;
+      setenv(key, path.c_str(), 1);
+    };
+    prepend("RIVET_ANALYSIS_PATH", lib.string());
+    prepend("RIVET_INFO_PATH", share);
+    prepend("RIVET_REF_PATH", share);
+    std::set<std::string> libraries;
+    for (const auto& name : _analysisNames) {
+      for (const std::string prefix : {"MC", "CMS", "ATLAS"})
+        if (name.rfind(prefix + "_", 0) == 0) libraries.insert("Rivet" + prefix + "Analyses.so");
+    }
+    for (const auto& file : libraries) {
+      const auto path = lib / file;
+      if (!dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL))
+        throw cms::Exception("RivetPlugins") << "Cannot load " << path.string() << ": " << dlerror();
+    }
+  }
   //set the environment, very ugly but rivet is monolithic when it comes to paths
   char* cmsswbase = std::getenv("CMSSW_BASE");
   char* cmsswrelease = std::getenv("CMSSW_RELEASE_BASE");
@@ -131,10 +165,13 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
     if (hasLHE) {
       _selectedLHELabel = _lheLabels[lheSource].encode();
       for (const auto& weight : lhe->weights()) {
+        if (!_keepLHE.empty() && !_keepLHE.count(weight.id)) continue;
         _lheWeightIds.push_back(weight.id);
         _lheWeightNames.push_back("LHE_" + rivetweights::cleanName(weight.id));
       }
     }
+    if (!_keepLHE.empty() && _lheWeightIds.size() != _keepLHE.size())
+      throw cms::Exception("RivetWeights") << "Missing selected LHE IDs in first event";
     _cleanedWeightNames = _generatorWeightNames;
     _cleanedWeightNames.insert(_cleanedWeightNames.end(), _lheWeightNames.begin(), _lheWeightNames.end());
     std::set<std::string> names(_cleanedWeightNames.begin(), _cleanedWeightNames.end());
@@ -154,7 +191,8 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
     if (!std::isfinite(weight)) throw cms::Exception("RivetWeights") << "Non-finite generator weight";
   if (hasLHE) {
     std::vector<std::pair<std::string, double>> input;
-    for (const auto& weight : lhe->weights()) input.emplace_back(weight.id, weight.wgt);
+    for (const auto& weight : lhe->weights())
+      if (_keepLHE.empty() || _keepLHE.count(weight.id)) input.emplace_back(weight.id, weight.wgt);
     auto weights = rivetweights::orderedLHEWeights(mergedWeights[0], lhe->originalXWGTUP(), _lheWeightIds, input);
     mergedWeights.insert(mergedWeights.end(), weights.begin(), weights.end());
   }
@@ -183,6 +221,12 @@ void RivetAnalyzer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSe
     _analysisHandler->setNLOSmearing(_NLOSmearing);
 
     _analysisHandler->init(*genEvent);
+    if (_requireAnalyses) {
+      const auto loaded = _analysisHandler->analysisNames();
+      for (const auto& name : _analysisNames)
+        if (std::find(loaded.begin(), loaded.end(), name) == loaded.end())
+          throw cms::Exception("RivetPlugins") << "Rivet did not initialise " << name;
+    }
 
     _isFirstEvent = false;
   }
@@ -214,6 +258,10 @@ void RivetAnalyzer::endRun(const edm::Run& iRun, const edm::EventSetup& iSetup) 
     break;
   }
 
+  if (!_keepLHE.empty() && std::none_of(headers.begin(), headers.end(), [this](const auto& entry) {
+        return entry.first == "initrwgt" && entry.second == _expectedHeader;
+      }))
+    throw cms::Exception("RivetWeights") << "initrwgt differs from selection metadata; use a matching weightSource";
   if (!_metadataHeadersInitialized) {
     _metadataHeaders = std::move(headers);
     _metadataHeadersInitialized = true;

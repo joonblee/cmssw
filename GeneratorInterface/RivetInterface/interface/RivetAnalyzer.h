@@ -17,6 +17,7 @@
 //#include "YODA/ROOTCnv.h"
 
 #include <vector>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -40,6 +41,9 @@ private:
   edm::EDGetTokenT<edm::HepMC3Product> _hepmcCollection;
   bool _useLHEweights;
   bool _nominalGenOnly;
+  std::set<std::string> _keepLHE;
+  std::string _expectedHeader;
+  bool _requireAnalyses;
   double _weightCap;
   double _NLOSmearing;
   bool _setIgnoreBeams;

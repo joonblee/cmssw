@@ -11,6 +11,8 @@ options.register('weightMetadata', 'output.weights.json', VarParsing.VarParsing.
 options.register('lheCollection', 'externalLHEProducer', VarParsing.VarParsing.multiplicity.singleton, VarParsing.VarParsing.varType.string, "Primary LHE product label (source is also tried)")
 options.register('herwigMLM', False, VarParsing.VarParsing.multiplicity.singleton,
                  VarParsing.VarParsing.varType.bool, "Use GEN nominal plus LHE variations for MG MLM + Herwig7")
+options.register('weightSource', '', VarParsing.VarParsing.multiplicity.singleton,
+                 VarParsing.VarParsing.varType.string, "Reference weights JSON for this dataset")
 options.setDefault('maxEvents', 100)
 if(hasattr(sys, "argv")):
     options.parseArguments()
@@ -47,11 +49,17 @@ process.rivetAnalyzer.skipMultiWeights = cms.bool(False)
 process.rivetAnalyzer.LHECollection = cms.InputTag(options.lheCollection)
 process.rivetAnalyzer.WeightMetadataFile = cms.string(options.weightMetadata)
 
-if options.herwigMLM:
-    # The GEN vector also contains event-dependent MG5 clustering tags.
-    process.generator.nominalGenOnly = cms.untracked.bool(True)
-    process.rivetAnalyzer.nominalGenOnly = cms.untracked.bool(True)
-    process.rivetAnalyzer.allowMissingLHEWeights = cms.bool(False)
+process.rivetAnalyzer.requireAnalyses = cms.untracked.bool(True)
+if not options.herwigMLM and not options.weightSource:
+    raise RuntimeError("DY requires weightSource=<matching weights JSON>; refusing unfiltered production")
+from GeneratorInterface.RivetInterface.selectDYWeights import select_weights
+ids, reference = select_weights(options.weightSource or 'tmp/herwig.weights.json')
+process.rivetAnalyzer.keepLHE = cms.untracked.vstring(*ids)
+process.rivetAnalyzer.expectedHeader = cms.untracked.string(reference)
+# The GEN vector also contains event-dependent MG5 clustering tags.
+process.generator.nominalGenOnly = cms.untracked.bool(True)
+process.rivetAnalyzer.nominalGenOnly = cms.untracked.bool(True)
+process.rivetAnalyzer.allowMissingLHEWeights = cms.bool(False)
 
 if options.runOnly:
     process.rivetAnalyzer.AnalysisNames = cms.vstring(options.runOnly)
