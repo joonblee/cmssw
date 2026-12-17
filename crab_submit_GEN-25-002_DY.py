@@ -325,12 +325,14 @@ if __name__ == '__main__':
       ('DYJetsToLL_M-50_TuneCP5_13TeV-amcatnloFXFX-pythia8_UL16', '/DYJetsToLL_M-50_TuneCP5_13TeV-amcatnloFXFX-pythia8/RunIISummer20UL16MiniAODv2-106X_mcRun2_asymptotic_v17-v1/MINIAODSIM'),
       ('DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos_UL16', '/DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos/RunIISummer20UL16MiniAODv2-106X_mcRun2_asymptotic_v17-v1/MINIAODSIM'),
       ('DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7_UL16APV', '/DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7/RunIISummer20UL16MiniAODAPVv2-106X_mcRun2_asymptotic_preVFP_v11-v2/MINIAODSIM'),
-      ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_UL16APV', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIISummer19UL16MiniAODAPV-106X_mcRun2_asymptotic_preVFP_v8-v1/MINIAODSIM'),
+      # DBS INVALID (2026-12-17)
+      # ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_UL16APV', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIISummer19UL16MiniAODAPV-106X_mcRun2_asymptotic_preVFP_v8-v1/MINIAODSIM'),
       ('DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos_UL16APV', '/DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos/RunIISummer20UL16MiniAODAPVv2-106X_mcRun2_asymptotic_preVFP_v11-v1/MINIAODSIM'),
       ('DYJetsToLL_M-50_TuneCP5_13TeV-madgraphMLM-pythia8_UL17', '/DYJetsToLL_M-50_TuneCP5_13TeV-madgraphMLM-pythia8/RunIISummer20UL17MiniAODv2-106X_mc2017_realistic_v9_ext1-v1/MINIAODSIM'),
       ('DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7_UL17', '/DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7/RunIISummer20UL17MiniAODv2-106X_mc2017_realistic_v9-v2/MINIAODSIM'),
       ('DYJetsToLL_M-50_TuneCP5_13TeV-amcatnloFXFX-pythia8_UL17', '/DYJetsToLL_M-50_TuneCP5_13TeV-amcatnloFXFX-pythia8/RunIISummer20UL17MiniAODv2-106X_mc2017_realistic_v9-v2/MINIAODSIM'),
-      ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_UL17', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIISummer19UL17MiniAODv2-106X_mc2017_realistic_v9-v1/MINIAODSIM'),
+      # DBS INVALID (2026-12-17)
+      # ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_UL17', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIISummer19UL17MiniAODv2-106X_mc2017_realistic_v9-v1/MINIAODSIM'),
       ('DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos_UL17', '/DYJetsToEE_M-50_massWgtFix_TuneCP5_13TeV-powhegMiNNLO-pythia8-photos/RunIISummer20UL17MiniAODv2-106X_mc2017_realistic_v9-v2/MINIAODSIM'),
       ('DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7_UL18', '/DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7/RunIISummer20UL18MiniAODv2-106X_upgrade2018_realistic_v16_L1v1-v2/MINIAODSIM'),
       ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_Autumn18', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIIAutumn18MiniAOD-NoPUEcalAging2023_102X_upgrade2018_realistic_v15-v1/MINIAODSIM'),
