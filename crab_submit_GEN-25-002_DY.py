@@ -1,7 +1,13 @@
+"""Preview DY requests by default. Use --submit to send them, --resume crablogYYMMDD_HHMMSS to reuse a work area."""
+import argparse
 from datetime import datetime
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
 # MG paper: generator comparisons
-### python3 crab.py      # to submit multiple commands at once, rather use crab submit
+
 
 import os
 from CRABClient.UserUtilities import config
@@ -28,7 +34,32 @@ config.Site.storageSite = 'T3_KR_KNU'
 
 
 if __name__ == '__main__':
-  from CRABAPI.RawCommand import crabCommand
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--submit", action="store_true", help="Send requests (default: preview only)")
+  parser.add_argument("--resume", type=Path, help="Existing crablogYYMMDD_HHMMSS directory under src")
+  parser.add_argument("--retry-incomplete", metavar="REQUEST", action="append", default=[],
+                      help="Archive an uncached directory before retrying a known pre-submission failure")
+  parser.add_argument("--worker", nargs=2, help=argparse.SUPPRESS)
+  args = parser.parse_args()
+  if args.worker:
+    RunDate, target = args.worker
+  elif args.resume:
+    if not args.resume.is_dir() or args.resume.parent.resolve() != Path.cwd():
+      parser.error("Resume from the src directory containing the work area")
+    RunDate = args.resume.name[len("crablog"):]
+    try:
+      datetime.strptime(RunDate, "%y%m%d_%H%M%S")
+    except ValueError:
+      parser.error("Expected crablogYYMMDD_HHMMSS")
+    if args.resume.name != "crablog" + RunDate:
+      parser.error("Unexpected work area name")
+  elif args.retry_incomplete:
+    parser.error("--retry-incomplete requires --resume")
+  config.General.workArea = "crablog" + RunDate
+  work = Path(config.General.workArea)
+  completed, skipped, failed = [], [], []
+  if not args.worker:
+    print("SUBMIT" if args.submit else "PREVIEW", work, flush=True)
 
   ### MC ###
   base_params = ['yodafile=output.yoda', 'maxEvents=-1']
@@ -338,12 +369,25 @@ if __name__ == '__main__':
       ('DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8_Autumn18', '/DYToEE_M-50_NNPDF31_TuneCP5_13TeV-powheg-pythia8/RunIIAutumn18MiniAOD-NoPUEcalAging2023_102X_upgrade2018_realistic_v15-v1/MINIAODSIM'),
       ('DYToLL_NLO_5FS_TuneCH3_13TeV_matchbox_herwig7_UL18', '/DYToLL_NLO_5FS_TuneCH3_13TeV_matchbox_herwig7/RunIISummer20UL18MiniAODv2-106X_upgrade2018_realistic_v16_L1v1_ext1-v2/MINIAODSIM'),
   ):
+    if args.worker and request_name != target:
+      continue
+    project = work / ("crab_" + request_name)
+    if not args.worker:
+      if (project / ".requestcache").is_file():
+        print("SKIP", request_name, "existing CRAB request")
+        skipped.append(request_name)
+        continue
+      if project.exists() and request_name not in args.retry_incomplete:
+        print("CHECK", request_name, "uncached directory; verify server status before retry")
+        failed.append(request_name)
+        continue
     config.JobType.pyCfgParams = list(base_params)
     if dataset.startswith('/DYJetsToLL_M-50_TuneCH3_13TeV-madgraphMLM-herwig7/'):
       config.JobType.pyCfgParams.append('herwigMLM=True')
     if request_name.endswith(("sherpa_Summer16", "_matchbox_herwig7_UL18")):
       mode = "sherpa" if "sherpa" in request_name else "nominal"
       if os.environ.get("DY_INCLUDE_GEN") != "1":
+        skipped.append(request_name)
         print("SKIP", request_name, "set DY_INCLUDE_GEN=1 after GEN validation")
         continue
       config.JobType.pyCfgParams.append("dyMode=" + mode)
@@ -354,22 +398,66 @@ if __name__ == '__main__':
           reference = 'tmp/herwig.weights.json'
       if not os.path.isfile(reference):
         # Only reuse local smoke-test metadata for an exact dataset match.
-        from pathlib import Path
         for marker in Path("tmp/dy_tests").glob("*/dataset.txt"):
           if marker.read_text().strip() == dataset:
             reference = str(marker.with_name("reference.weights.json"))
             break
       if not os.path.isfile(reference):
-        print('SKIP', request_name, 'missing matching LHE metadata:', reference)
+        failed.append(request_name)
+        print('FAILED', request_name, 'missing matching LHE metadata:', reference)
         continue
       from GeneratorInterface.RivetInterface.selectDYWeights import select_weights
       try:
         select_weights(reference)
       except (ValueError, KeyError, SyntaxError) as error:
-        print('SKIP', request_name, error)
+        failed.append(request_name)
+        print('FAILED', request_name, error)
         continue
       config.JobType.pyCfgParams.append('weightSource=' + os.path.abspath(reference))
     config.General.requestName = request_name
     config.Data.outputDatasetTag = config.General.workArea + '___' + request_name + '___' + RunDate
     config.Data.inputDataset = dataset
-    crabCommand('submit', config=config)
+    if args.worker:
+      if not args.submit or project.exists():
+        sys.exit("Refusing to overwrite a CRAB project or submit without --submit")
+      sys.argv[1:] = []  # Keep private launcher arguments out of CMSSW VarParsing.
+      from CRABAPI.RawCommand import crabCommand
+      result = crabCommand('submit', config=config)
+      if isinstance(result, dict) and result.get("commandStatus", "SUCCESS") != "SUCCESS":
+        sys.exit("CRAB reported failure: " + str(result))
+      if not (project / ".requestcache").is_file():
+        sys.exit("No request cache after submit; check server before retrying")
+      sys.exit(0)
+
+    if not args.submit:
+      print("READY", request_name, config.JobType.pyCfgParams)
+      completed.append(request_name)
+      continue
+
+    try:
+      if project.exists():
+        if project.is_symlink() or not project.is_dir() or (project / ".requestcache").exists():
+          raise OSError("Refusing to move an existing request or unexpected path")
+        archive = Path(tempfile.mkdtemp(prefix="incomplete-", dir=str(work))) / project.name
+        project.rename(archive)
+        print("Archived incomplete project:", archive)
+      # CRAB caches the first PSet in each interpreter. Start a fresh one per task.
+      print("SUBMITTING", request_name, flush=True)
+      proc = subprocess.run([sys.executable, "-u", os.path.abspath(__file__),
+                             "--submit", "--worker", RunDate, request_name])
+      if proc.returncode:
+        failed.append(request_name)
+        if proc.returncode < 0:
+          sys.exit("Worker interrupted; check the server before resuming")
+        continue
+      completed.append(request_name)
+    except OSError as error:
+      print("FAILED", request_name, error)
+      failed.append(request_name)
+
+  if args.worker:
+    sys.exit("Request not selected or invalid: " + target)
+  for label, requests in [("SUBMITTED" if args.submit else "READY", completed),
+                          ("SKIPPED", skipped), ("FAILED", failed)]:
+    print(label, len(requests), *requests)
+  sys.exit(1 if failed else 0)
